@@ -18,8 +18,9 @@ See **[RESEARCH.md](RESEARCH.md)** for the research behind the design and the be
 ```bash
 npm install
 npm run dev        # http://localhost:5173
-npm test           # engine tests (node:test, in-memory SQLite)
-npm run bench      # 100k-note benchmark; `node scripts/bench.ts 20000` for a smaller run
+npm test           # engine unit tests + randomized invariant tests (node:test)
+npm run test:e2e   # browser tests (Playwright, Chromium, real OPFS); `npx playwright install chromium` first if needed
+npm run bench      # 100k-note benchmark with per-operation budgets; exits 1 on a regression
 npm run build      # type-check + production build into dist/
 ```
 
@@ -47,6 +48,8 @@ No server, database, environment variables or special headers are needed. The `o
 | `src/App.tsx` | UI: sidebar (search, tags, infinite list), editor with `[[` autocomplete, links/backlinks panel. |
 | `src/seed.ts` | Deterministic synthetic notes for benchmarks and `?seed=`. |
 | `test/engine.test.ts` | Engine tests: parsing, link resolution, rename rewriting, ranking, tag filters, pagination, import/export. |
+| `test/invariants.test.ts` | Random operation sequences; checks tags/links/search never drift from note text. |
+| `e2e/app.spec.ts` | Browser tests for every user flow; see [TESTING.md](TESTING.md) for the plan and coverage. |
 
 ## Using the engine in another app
 

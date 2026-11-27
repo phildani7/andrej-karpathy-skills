@@ -152,3 +152,95 @@ test('broad matches fall back to newest-first; big tags use the scan plan; both 
     assert.equal(seen.size, { '#big': 2100, '#odd': 1050, common: 2101 }[q], q);
   }
 });
+
+// ---- edge cases ----
+
+test('extract: unicode tags, trailing punctuation, headings/URLs/## are not tags, embeds are links', () => {
+  const { tags, links } = extract('# Heading\n##nope https://x.com/a#frag #café, #日本. #Mixed_Case-1 ![[Embedded Note]] [[ ]]');
+  assert.deepEqual(tags.sort(), ['café', 'mixed_case-1', '日本']);
+  assert.deepEqual([...links.keys()], ['embedded note']);
+});
+
+test('titles: empty becomes Untitled, link syntax characters are stripped', () => {
+  const e = fresh();
+  assert.equal(e.get(e.create(''))!.title, 'Untitled');
+  assert.equal(e.get(e.create('   '))!.title, 'Untitled 2');
+  assert.equal(e.get(e.create('a#b|c'))!.title, 'a b c');
+});
+
+test('rename: titles with regex characters, repeated links, unknown id', () => {
+  const e = fresh();
+  const t = e.create('C++ (draft) $1.0?');
+  const r = e.create('Ref', '[[C++ (draft) $1.0?]] and again [[c++  (DRAFT) $1.0?|x]] but not [[C++ (draft) $1.0]]');
+  e.rename(t, 'Cpp');
+  assert.equal(e.get(r)!.body, '[[Cpp]] and again [[Cpp|x]] but not [[C++ (draft) $1.0]]');
+  assert.deepEqual(e.rename(9999, 'x'), { error: 'Note not found' });
+  assert.doesNotThrow(() => e.remove(9999));
+});
+
+test('search index follows saves, renames and deletes', () => {
+  const e = fresh();
+  const id = e.create('Zebra facts', 'stripes');
+  assert.deepEqual(titlesOf(e.query('zebra')), ['Zebra facts']);
+  e.rename(id, 'Horse facts');
+  assert.deepEqual(titlesOf(e.query('zebra')), []);
+  assert.deepEqual(titlesOf(e.query('horse')), ['Horse facts']);
+  e.saveBody(id, 'gallops');
+  assert.deepEqual(titlesOf(e.query('stripes')), []);
+  assert.deepEqual(titlesOf(e.query('gallops')), ['Horse facts']);
+  e.remove(id);
+  assert.deepEqual(titlesOf(e.query('horse')), []);
+});
+
+test('query: multiple tags AND, case-insensitive, unknown tag, SQL-looking input', () => {
+  const e = fresh();
+  e.create('Both', '#a #b');
+  e.create('Only A', '#a');
+  assert.deepEqual(titlesOf(e.query('#A #b')), ['Both']);
+  assert.deepEqual(e.query('#missing'), { items: [], cursor: null, ranked: false });
+  assert.deepEqual(titlesOf(e.query(`'; DROP TABLE notes; --`)), []);
+  assert.equal(e.stats().notes, 2);
+});
+
+test('query: ranked results paginate by offset with no repeats', () => {
+  const e = fresh();
+  for (let i = 0; i < 150; i++) e.create(`n${i}`, `alpha ${'beta '.repeat(i % 7)}`);
+  const first = e.query('alpha', null, 100);
+  assert.equal(first.ranked, true);
+  const second = e.query('alpha', first.cursor, 100);
+  const ids = [...first.items, ...second.items].map((i) => i.id);
+  assert.equal(ids.length, 150);
+  assert.equal(new Set(ids).size, 150);
+  assert.equal(second.cursor, null);
+});
+
+test('links: self-links are not backlinks, duplicate links collapse, context is the linking line', () => {
+  const e = fresh();
+  const a = e.create('A', 'me [[A]]\n[[B]] once\n[[b]] twice');
+  const b = e.create('B');
+  assert.deepEqual(e.links(a).outgoing, [{ label: 'A', id: a }, { label: 'B', id: b }]);
+  assert.deepEqual(e.links(a).backlinks, []);
+  assert.deepEqual(e.links(b).backlinks, [{ id: a, title: 'A', context: '[[B]] once' }]);
+});
+
+test('saveBody bumps updated time and drops removed tags; titles() handles empty and quoted input', () => {
+  const e = fresh();
+  const id = e.create('N', '#x');
+  const before = e.get(id)!.updated;
+  e.saveBody(id, 'no tags now');
+  assert.ok(e.get(id)!.updated > before);
+  assert.deepEqual(e.get(id)!.tags, []);
+  assert.deepEqual(e.titles('').map((t) => t.title), ['N']);
+  assert.doesNotThrow(() => e.titles('"'));
+});
+
+test('import keeps timestamps; empty import is a no-op; schema setup is safe to re-run', () => {
+  const db = new sqlite3.oo1.DB(':memory:');
+  const e = createEngine(db);
+  assert.equal(e.importNotes([]), 0);
+  e.importNotes([{ title: 'Old', body: '#t', created: 5, updated: 7 }]);
+  assert.deepEqual(e.exportAll(), [{ title: 'Old', body: '#t', created: 5, updated: 7 }]);
+  const again = createEngine(db); // what happens on every app start
+  assert.deepEqual(again.stats(), { notes: 1, tags: 1, links: 0 });
+  assert.deepEqual(titlesOf(again.query('old')), ['Old']);
+});
